@@ -1,7 +1,9 @@
 import os
 from dotenv import load_dotenv
 from azure.identity import AzureCliCredential, get_bearer_token_provider
-from openai import AzureOpenAI
+from openai import AzureOpenAI, BadRequestError
+
+from safe_assistant import SAFETY_RULES, validate_input
 
 load_dotenv()
 credential = AzureCliCredential()
@@ -17,7 +19,8 @@ client = AzureOpenAI(
 
 Deployment = os.environ["AZURE_OPENAI_DEPLOYMENT"]
 
-system_prompt = os.getenv("CHAT_SYSTEM_PROMPT", "You are an helpful.")
+system_prompt = os.getenv("CHAT_SYSTEM_PROMPT", "You are an Azure support assistant.")
+system_prompt = f"{system_prompt} {SAFETY_RULES}"
 max_tokens = int(os.getenv("CHAT_MAX_TOKENS", 180))
 temperature = float(os.getenv("CHAT_TEMPERATURE", 0.2)) 
 messages = [{"role": "system", "content": system_prompt}]
@@ -29,6 +32,10 @@ while True:
         break
     if not question:
         continue
+    warning = validate_input(question)
+    if warning:
+        print("Assistant:", warning)
+        continue
     messages.append({"role": "user", "content": question})
     try:
         reply = client.chat.completions.create(
@@ -37,6 +44,13 @@ while True:
             max_tokens=max_tokens,
             temperature=temperature,
         ).choices[0].message.content or ""
+    except BadRequestError as exc:
+        messages.pop() # Do not retain a failed user turn
+        if "content_filter" in str(exc).lower():
+            print("Assistant: This request cannot be processed under the safety policy.")
+        else:
+            print("Assistant: The request was rejected. Check the request settings.")
+        continue
     except Exception as exc:
         messages.pop() # Do not retain a failed user turn
         print("Request failed:", type(exc).__name__)
